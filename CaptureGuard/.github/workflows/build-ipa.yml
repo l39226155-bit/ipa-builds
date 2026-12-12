@@ -1,0 +1,54 @@
+name: Build IPA
+
+# The CaptureGuard package itself is a library, so it cannot become an IPA.
+# This workflow builds the bundled SwiftUI sample (Samples/SwiftUI) and packs it
+# as an unsigned IPA. The UIKit sample is not built: it uses private API and
+# would not pass App Store review.
+#
+# Sign the IPA afterwards with Sideloadly, AltStore or ldid + a certificate
+# before it installs on a device.
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  ipa:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Xcode version and project schemes
+        run: |
+          xcodebuild -version
+          xcodebuild -list -project Samples/SwiftUI/OnScreenCaptureSample.xcodeproj
+
+      - name: Build OnScreenCaptureSample without signing
+        run: |
+          set -euo pipefail
+          PROJ=Samples/SwiftUI/OnScreenCaptureSample.xcodeproj
+          FLAGS='CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= CODE_SIGNING_ENTITLEMENTS='
+          if xcodebuild -list -project "$PROJ" | grep -qE '^[[:space:]]+OnScreenCaptureSample$'; then
+            xcodebuild build -project "$PROJ" -scheme OnScreenCaptureSample \
+              -configuration Release -sdk iphoneos -derivedDataPath build \
+              $FLAGS
+          else
+            xcodebuild build -project "$PROJ" -target OnScreenCaptureSample \
+              -configuration Release -sdk iphoneos SYMROOT="$PWD/build" \
+              $FLAGS
+          fi
+
+      - name: Pack the unsigned IPA
+        run: |
+          set -euo pipefail
+          APP="$(find build -maxdepth 5 -type d -name 'OnScreenCaptureSample.app' | head -n 1)"
+          test -n "$APP"
+          mkdir -p out/Payload
+          cp -R "$APP" out/Payload/
+          ( cd out && zip -qry CaptureGuardSample.ipa Payload )
+          unzip -l out/CaptureGuardSample.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CaptureGuard-unsigned-ipa
+          path: out/CaptureGuardSample.ipa

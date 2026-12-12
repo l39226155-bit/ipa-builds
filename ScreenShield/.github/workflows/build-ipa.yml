@@ -1,0 +1,51 @@
+name: Build IPA
+
+# The ScreenShield package itself is a library, so it cannot become an IPA.
+# This workflow builds the bundled demo app (Examples/ScreenShieldDemo) and
+# packs it as an unsigned IPA. Sign it afterwards with Sideloadly, AltStore or
+# ldid + a certificate before it installs on a device.
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  ipa:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Xcode version and project schemes
+        run: |
+          xcodebuild -version
+          xcodebuild -list -project Examples/ScreenShieldDemo/ScreenShieldDemo.xcodeproj
+
+      - name: Build ScreenShieldDemo without signing
+        run: |
+          set -euo pipefail
+          PROJ=Examples/ScreenShieldDemo/ScreenShieldDemo.xcodeproj
+          FLAGS='CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= CODE_SIGNING_ENTITLEMENTS='
+          if xcodebuild -list -project "$PROJ" | grep -qE '^[[:space:]]+ScreenShieldDemo$'; then
+            xcodebuild build -project "$PROJ" -scheme ScreenShieldDemo \
+              -configuration Release -sdk iphoneos -derivedDataPath build \
+              $FLAGS
+          else
+            xcodebuild build -project "$PROJ" -target ScreenShieldDemo \
+              -configuration Release -sdk iphoneos SYMROOT="$PWD/build" \
+              $FLAGS
+          fi
+
+      - name: Pack the unsigned IPA
+        run: |
+          set -euo pipefail
+          APP="$(find build -maxdepth 5 -type d -name 'ScreenShieldDemo.app' | head -n 1)"
+          test -n "$APP"
+          mkdir -p out/Payload
+          cp -R "$APP" out/Payload/
+          ( cd out && zip -qry ScreenShield.ipa Payload )
+          unzip -l out/ScreenShield.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ScreenShield-unsigned-ipa
+          path: out/ScreenShield.ipa

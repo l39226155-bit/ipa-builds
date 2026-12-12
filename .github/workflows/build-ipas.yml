@@ -1,0 +1,82 @@
+name: Build 3 IPAs
+
+# Builds three iOS apps from this repository on a free macOS runner and uploads
+# each one as an unsigned IPA. No certificate and no Apple account are needed.
+#
+# The apps are:
+#   ScreenShield  — the ScreenShieldDemo app (the package itself is a library)
+#   CaptureGuard  — the CaptureGuard SwiftUI sample (the package is a library)
+#   FoodTruck     — Apple's "Food Truck" sample app (MIT)
+#
+# The IPAs install only after they are signed: Sideloadly, AltStore, or
+# ldid + a certificate.
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  ipa:
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ScreenShield
+            dir: ScreenShield
+            project: Examples/ScreenShieldDemo/ScreenShieldDemo.xcodeproj
+            scheme: ScreenShieldDemo
+            ipa: ScreenShield.ipa
+          - name: CaptureGuard
+            dir: CaptureGuard
+            project: Samples/SwiftUI/OnScreenCaptureSample.xcodeproj
+            scheme: OnScreenCaptureSample
+            ipa: CaptureGuardSample.ipa
+          - name: FoodTruck
+            dir: FoodTruck
+            project: Food Truck.xcodeproj
+            scheme: Food Truck
+            ipa: FoodTruck.ipa
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show the project schemes
+        run: |
+          set -euo pipefail
+          cd "${{ matrix.dir }}"
+          xcodebuild -version
+          xcodebuild -list -project "${{ matrix.project }}"
+
+      - name: Build ${{ matrix.name }} without signing
+        run: |
+          set -euo pipefail
+          cd "${{ matrix.dir }}"
+          xcodebuild build \
+            -project "${{ matrix.project }}" \
+            -scheme "${{ matrix.scheme }}" \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY= CODE_SIGNING_ENTITLEMENTS=
+
+      - name: Pack the unsigned IPA
+        run: |
+          set -euo pipefail
+          cd "${{ matrix.dir }}"
+          APP="$(find build -maxdepth 6 -type d -name '*.app' -not -path '*.app/*' | head -n 1)"
+          if [ -z "$APP" ]; then
+            echo "No .app was produced. The build failed." >&2
+            exit 1
+          fi
+          echo "app: $APP"
+          mkdir -p ../out/Payload
+          cp -R "$APP" ../out/Payload/
+          ( cd ../out && zip -qry "${{ matrix.ipa }}" Payload )
+          unzip -l "../out/${{ matrix.ipa }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}-unsigned-ipa
+          path: out/${{ matrix.ipa }}
